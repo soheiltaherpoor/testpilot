@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Check skill identity and required files
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          import ast
+          for path in Path("scripts").glob("*.py"):
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+          name = "testpilot"
+          header, body = Path("SKILL.md").read_text(encoding="utf-8").split("---", 2)[1:]
+          assert f"name: {name}" in header.splitlines()
+          assert "description:" in header and body.strip()
+          assert "$" + name in Path("agents/openai.yaml").read_text(encoding="utf-8")
+          assert Path("README.md").read_text(encoding="utf-8").strip()
+          assert "MIT License" in Path("LICENSE").read_text(encoding="utf-8")
+          PY
+      - name: Run self-test and reproduce documented output
+        run: |
+          python -I scripts/check.py --self-test
+          python -I - <<'PY'
+          from pathlib import Path
+          import json, re, subprocess, sys, tempfile
+          def run(*args):
+              return subprocess.run([sys.executable, "-I", "scripts/check.py", *args],
+                                    capture_output=True, text=True, timeout=15)
+          doc = Path("README.md").read_text(encoding="utf-8")
+          sample, expected = [json.loads(s) for s in re.findall(r'```json\n(.*?)\n```', doc, re.S)]
+          assert json.loads(run("--example").stdout) == sample
+          with tempfile.TemporaryDirectory() as folder:
+              path = Path(folder) / "case.json"
+              path.write_text(json.dumps(sample), encoding="utf-8")
+              result = run("--input", str(path))
+              assert result.returncode == 0, result.stderr
+              assert json.loads(result.stdout) == expected
+              for invalid in ("{}", '{"x":1,"x":2}', "not JSON"):
+                  path.write_text(invalid, encoding="utf-8")
+                  bad = run("--input", str(path))
+                  assert bad.returncode == 2 and not bad.stdout
+          PY
