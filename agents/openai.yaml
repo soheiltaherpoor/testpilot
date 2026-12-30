@@ -1,0 +1,4 @@
+interface:
+  display_name: TestPilot
+  short_description: Link business requirements to repeatable tests
+  default_prompt: Use $testpilot to plan and implement behavior-focused tests, regression coverage and release acceptance checks. Respond in my language.
